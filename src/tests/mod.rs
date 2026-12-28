@@ -9,6 +9,7 @@ mod defaults;
 mod fixtures;
 mod key_value;
 mod live;
+mod secret;
 mod sources;
 mod strict;
 mod walk_and_serialize;

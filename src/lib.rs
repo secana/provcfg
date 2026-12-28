@@ -47,6 +47,7 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "live")]
 mod live;
+mod secret;
 pub mod sources;
 mod unknown;
 
@@ -108,6 +109,7 @@ pub use provcfg_clap::ClapArgs;
 /// assert_eq!(plain.host, "");
 /// ```
 pub use provcfg_macros::Configurable;
+pub use secret::Secret;
 
 /// Shared, thread-safe handle to a [`Source`], stored throughout the
 /// value-history graph.
