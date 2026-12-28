@@ -81,3 +81,62 @@ fn errors_of_json_name_the_cause_but_not_the_secret() {
         assert!(!error.contains("271828"), "{case}: {error}");
     }
 }
+
+#[test]
+fn a_value_in_place_of_a_section_is_rejected_without_showing_it() {
+    use crate::sources::KeyValueSource;
+
+    #[derive(serde::Deserialize, Clone, Default, Configurable)]
+    struct App {
+        #[configurable(nested)]
+        login: Login,
+    }
+
+    let rows = || KeyValueSource::new("rows", [("login", "271828")]);
+    let sources = [
+        ("row", Config::new().add_source(rows())),
+        (
+            "row with strict keys",
+            Config::new().deny_unknown_keys().add_source(rows()),
+        ),
+        #[cfg(feature = "json")]
+        (
+            "row that can hold JSON",
+            Config::new().add_source(rows().with_json_values()),
+        ),
+        #[cfg(feature = "json")]
+        (
+            "row that holds JSON text",
+            Config::new().add_source(
+                KeyValueSource::new("rows", [("login", "\"271828\"")]).with_json_values(),
+            ),
+        ),
+        #[cfg(feature = "json")]
+        (
+            "JSON file",
+            Config::new().add_json_str("app.json", r#"{"login": "271828"}"#),
+        ),
+        #[cfg(feature = "json")]
+        (
+            "number in a JSON file",
+            Config::new().add_json_str("app.json", r#"{"login": 271828}"#),
+        ),
+        #[cfg(feature = "toml")]
+        (
+            "number in a TOML file",
+            Config::new().add_toml_str("app.toml", "login = 271828"),
+        ),
+        #[cfg(feature = "toml")]
+        (
+            "TOML file",
+            Config::new().add_toml_str("app.toml", "login = \"271828\""),
+        ),
+    ];
+
+    for (case, config) in sources {
+        let error = config.build::<AppProv>().err().expect(case).to_string();
+        let expected = "expected a section (LoginPartial)";
+        assert!(error.contains(expected), "{case}: {error}");
+        assert!(!error.contains("271828"), "{case}: {error}");
+    }
+}

@@ -14,9 +14,10 @@ use serde::{Deserialize, Deserializer};
 ///
 /// **Errors can show values.** A number or boolean in place of a `Secret` is
 /// rejected without showing it, but this covers only a value that is read as a
-/// `Secret`. The error of a list, map, struct or enum that got a string of the
-/// wrong shape quotes that string, with any secret in it, and the error of a
-/// TOML file quotes the line it is about. So treat the errors of
+/// `Secret` or set in place of a section (a `#[configurable(nested)]` field).
+/// The error of a list, map, struct or enum that got a string of the wrong
+/// shape quotes that string, with any secret in it, and other errors of a TOML
+/// file quote the line they are about. So treat the errors of
 /// [`Config::build`](crate::Config::build) as sensitive if secrets are part of
 /// such settings.
 ///

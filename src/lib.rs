@@ -48,6 +48,9 @@ use std::sync::{Arc, OnceLock};
 #[cfg(feature = "live")]
 mod live;
 mod secret;
+// Used by the code that `Configurable` generates
+#[doc(hidden)]
+pub mod section;
 pub mod sources;
 mod unknown;
 

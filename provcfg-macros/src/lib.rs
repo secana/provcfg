@@ -196,7 +196,12 @@ fn generate_partial(base_name: &syn::Ident, fields: &[Field]) -> proc_macro2::To
         };
         if f.nested {
             let nested_partial = rename_last_segment(&f.ty, "Partial");
-            quote! { #rename #env_list_attr pub #name: Option<#nested_partial> }
+            quote! {
+                #rename
+                #env_list_attr
+                #[serde(deserialize_with = "provcfg::section::deserialize")]
+                pub #name: Option<#nested_partial>
+            }
         } else {
             let ty = &f.ty;
             quote! { #rename #env_list_attr pub #name: Option<#ty> }

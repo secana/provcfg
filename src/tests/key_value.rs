@@ -125,7 +125,14 @@ mod json_values {
     }
 
     #[derive(serde::Deserialize, serde::Serialize, Clone, Default, Configurable)]
+    struct Limits {
+        rows: u32,
+    }
+
+    #[derive(serde::Deserialize, serde::Serialize, Clone, Default, Configurable)]
     struct Structured {
+        #[configurable(nested)]
+        limits: Limits,
         hosts: Vec<Host>,
         aliases: HashMap<String, String>,
         primary: Option<Host>,
@@ -149,6 +156,7 @@ mod json_values {
             ("aliases", r#"{"x": "y"}"#),
             ("primary", r#"{"name": "p", "port": 3}"#),
             ("pair", r#"[7, "seven"]"#),
+            ("limits", r#"{"rows": 9}"#),
         ]))
         .unwrap();
 
@@ -168,6 +176,7 @@ mod json_values {
         assert_eq!(config.aliases.value()["x"], "y");
         assert_eq!(config.primary.value().as_ref().unwrap().name, "p");
         assert_eq!(config.pair.value(), &Some((7, "seven".to_string())));
+        assert_eq!(config.limits.rows.value(), &9);
         assert_eq!(config.hosts.source().category(), Category::Database);
     }
 
