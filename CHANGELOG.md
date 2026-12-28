@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/secana/provcfg/compare/provcfg-v0.2.1...provcfg-v0.3.0) - 2026-12-28
+
+### Fixed
+
+- [**breaking**] do not show a value that is set in place of a section
+
+### Other
+
+- *(deps)* bump thiserror from 2.0.21 to 2.0.24 ([#65](https://github.com/secana/provcfg/pull/65))
+- *(deps)* bump tokio from 1.54.2 to 1.55.0
+- *(deps)* bump thiserror from 2.0.21 to 2.0.24
+
 ## [0.2.1](https://github.com/secana/provcfg/compare/provcfg-v0.2.0...provcfg-v0.2.1) - 2026-12-28
 
 ### Added
