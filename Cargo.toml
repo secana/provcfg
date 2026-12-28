@@ -30,6 +30,7 @@ provcfg-macros = { path = "provcfg-macros", version = "0.2.0" }
 provcfg-clap = { path = "provcfg-clap", version = "0.2.0", optional = true }
 serde = { version = "1", features = ["derive"] }
 erased-serde = "0.4"
+serde_ignored = "0.1.14"
 thiserror = "2"
 
 # Concrete deserializers

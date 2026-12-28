@@ -72,6 +72,37 @@ impl StrNode {
     }
 }
 
+/// [`Source::key_names`](crate::Source::key_names) for `(dotted key, name)`
+/// entries: the names of the entries at or below `path`. If there are none,
+/// `path` lies inside the JSON value of an entry above it.
+pub(crate) fn entry_names(
+    entries: impl Iterator<Item = (String, String)>,
+    path: &str,
+) -> Vec<String> {
+    let entries: Vec<_> = entries.collect();
+    let names: Vec<String> = entries
+        .iter()
+        .filter(|(key, _)| key == path || below(key, path).is_some())
+        .map(|(_, name)| name.clone())
+        .collect();
+    if !names.is_empty() {
+        return names;
+    }
+    let holder = entries
+        .iter()
+        .filter_map(|(key, name)| Some((key, name, below(path, key)?)))
+        .max_by_key(|(key, ..)| key.len());
+    match holder {
+        Some((_, name, inner)) => vec![format!("{name} ({inner})")],
+        None => vec![path.to_string()],
+    }
+}
+
+/// The part of `key` below `section`, `None` if it is not inside.
+fn below<'a>(key: &'a str, section: &str) -> Option<&'a str> {
+    key.strip_prefix(section)?.strip_prefix('.')
+}
+
 /// When a path element collides with an existing non-map value, the later
 /// write wins.
 fn insert_nested(root: &mut BTreeMap<String, StrNode>, path: &[String], value: StrNode) {

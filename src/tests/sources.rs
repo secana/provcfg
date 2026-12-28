@@ -513,6 +513,8 @@ fn env_variables_that_are_not_utf8_fail_the_build_only_with_the_prefix() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
+    use crate::sources::EnvSource;
+
     let prefix = "PROVCFG_NOT_UTF8";
     struct Row {
         case: &'static str,
@@ -553,8 +555,14 @@ fn env_variables_that_are_not_utf8_fail_the_build_only_with_the_prefix() {
         // SAFETY: no other test reads or writes these variables.
         unsafe { std::env::set_var(name, OsStr::from_bytes(value)) };
         let config = Config::new().add_env(prefix);
+        let without = EnvSource::new("env", prefix).without_vars(|name| name.starts_with("HO"));
         // SAFETY: as above.
         unsafe { std::env::remove_var(name) };
+
+        let left_out = Config::new()
+            .add_source(without)
+            .build::<DatabaseConfigProv>();
+        assert!(left_out.is_ok(), "{case}: left out by without_vars");
 
         let error = config
             .build::<DatabaseConfigProv>()

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::tree::StrNode;
+use super::tree::{StrNode, entry_names};
 use crate::{Category, Source};
 
 /// Reads configuration values from process environment variables.
@@ -64,6 +64,8 @@ use crate::{Category, Source};
 /// ```
 pub struct EnvSource {
     name: String,
+    /// `<prefix>_`
+    prefix: String,
     /// `(name without "<prefix>_", value)`, sorted by the full variable name
     /// so variables that lowercase to the same path resolve deterministically:
     /// the later name wins.
@@ -97,11 +99,31 @@ impl EnvSource {
         not_utf8.sort();
         Self {
             name: name.into(),
+            prefix: prefix_with_sep,
             vars,
             not_utf8,
             list_keys: HashSet::new(),
             json_values: false,
         }
+    }
+
+    /// Leave out the variables for which `is_other` returns `true`. It gets the
+    /// name without `<prefix>_`. Use it with
+    /// [`Config::deny_unknown_keys`](crate::Config::deny_unknown_keys) for
+    /// variables that share the prefix but are not settings, such as the path
+    /// of the config file:
+    ///
+    /// ```
+    /// use provcfg::sources::EnvSource;
+    ///
+    /// let source = EnvSource::new("env", "APP").without_vars(|name| name == "CONFIG_FILE");
+    /// ```
+    #[must_use]
+    pub fn without_vars(mut self, is_other: impl Fn(&str) -> bool) -> Self {
+        self.vars.retain(|(rest, _)| !is_other(rest));
+        self.not_utf8
+            .retain(|name| !name.strip_prefix(&self.prefix).is_some_and(&is_other));
+        self
     }
 
     /// Mark a set of dotted paths (`"section.field"`) as CSV-encoded lists.
@@ -144,6 +166,14 @@ impl Source for EnvSource {
         Category::Env
     }
 
+    fn key_names(&self, path: &str) -> Vec<String> {
+        let entries = self.vars.iter().map(|(rest, _)| {
+            let key = segments(rest).join(".");
+            (key, format!("{}{rest}", self.prefix))
+        });
+        entry_names(entries, path)
+    }
+
     fn deserialize(
         &self,
         seed: &mut dyn for<'de> FnMut(
@@ -159,11 +189,13 @@ impl Source for EnvSource {
         let entries = self
             .vars
             .iter()
-            .map(|(rest, value)| {
-                let segments = rest.split("__").map(str::to_lowercase).collect();
-                (segments, value.clone())
-            })
+            .map(|(rest, value)| (segments(rest), value.clone()))
             .collect();
         StrNode::from_entries(entries, &self.list_keys, self.json_values).feed(seed)
     }
+}
+
+/// The path a variable sets, from its name without the prefix.
+fn segments(rest: &str) -> Vec<String> {
+    rest.split("__").map(str::to_lowercase).collect()
 }

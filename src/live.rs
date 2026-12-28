@@ -82,6 +82,10 @@ impl Source for DynamicSource {
         self.inner().category()
     }
 
+    fn key_names(&self, path: &str) -> Vec<String> {
+        self.inner().key_names(path)
+    }
+
     fn deserialize(
         &self,
         seed: &mut dyn for<'de> FnMut(
@@ -144,7 +148,7 @@ impl<T: Provenance> LiveConfig<T> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Deserialize`] if a source's data does not fit `T`.
+    /// The errors of [`Config::build`].
     pub fn new(config: Config) -> Result<Self, Error> {
         Self::create(config, None)
     }
@@ -178,8 +182,8 @@ impl<T: Provenance> LiveConfig<T> {
     ///
     /// # Errors
     ///
-    /// [`Error::Deserialize`] if a source's data does not fit `T`,
-    /// [`Error::Invalid`] if `validator` rejects the config.
+    /// The errors of [`Config::build`], and [`Error::Invalid`] if `validator`
+    /// rejects the config.
     pub fn with_validator<E: Into<BoxError>>(
         config: Config,
         validator: impl Fn(&T) -> Result<(), E> + Send + Sync + 'static,
@@ -247,8 +251,8 @@ impl<T: Provenance> LiveConfig<T> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Deserialize`] if a source's data does not fit `T`, or
-    /// [`Error::Invalid`] if the validator rejects it. The previous config
+    /// The errors of [`Config::build`], and [`Error::Invalid`] if the
+    /// validator rejects the config. The previous config
     /// stays current and no callback runs.
     pub fn reload(&self) -> Result<Vec<String>, Error> {
         let _guard = self
