@@ -278,3 +278,28 @@ fn an_error_that_a_field_recovered_from_is_not_blamed() {
 
     assert!(error.contains(r#""rows": port: invalid"#), "{error}");
 }
+
+#[test]
+fn an_error_of_a_whole_section_does_not_blame_its_entries() {
+    #[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+    struct Range {
+        from: u16,
+        to: u16,
+    }
+    #[derive(serde::Deserialize, Clone, Default, Configurable)]
+    struct Settings {
+        range: Range,
+    }
+
+    let error = Config::new()
+        .add_source(KeyValueSource::new("rows", [("range.from", "1")]))
+        .build::<SettingsProv>()
+        .err()
+        .expect("a range without an end")
+        .to_string();
+
+    assert!(
+        error.contains("range (set by range.from): missing field `to`"),
+        "{error}"
+    );
+}

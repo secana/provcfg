@@ -12,8 +12,10 @@ use serde::{Deserialize, Deserializer};
 /// redact it where you serialize the config or render it with
 /// [`walk_leaves`](crate::Provenance::walk_leaves).
 ///
-/// An error about a secret of the wrong type does not show the value, but the
-/// error of a TOML file quotes the line it is about, whatever the setting.
+/// The error of a value that is read as a `Secret` but is not a string does not
+/// show the value. Two others can: a TOML file quotes the line an error is
+/// about, and a JSON or TOML file shows a string where a list or struct of
+/// secrets is expected.
 ///
 /// ```
 /// use provcfg::sources::KeyValueSource;

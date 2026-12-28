@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet, btree_map};
 use std::rc::Rc;
 
 use serde::de::value::{Error as DeError, SeqDeserializer};
-use serde::de::{self, Error as _, IntoDeserializer, Visitor};
+use serde::de::{self, Error as _, Expected, IntoDeserializer, Unexpected, Visitor};
 
 #[derive(Debug)]
 pub(crate) enum StrNode {
@@ -62,11 +62,9 @@ impl StrNode {
             _ => ErrorPath::default(),
         };
         let result = seed(&mut <dyn erased_serde::Deserializer>::erase(self));
-        result.map_err(|error| match error_path.dotted() {
-            path if path.is_empty() => error,
-            path => {
-                erased_serde::Error::custom(format!("{}: {error}", key_names(&path).join(", ")))
-            }
+        result.map_err(|error| match error_path.describe(key_names) {
+            Some(what) => erased_serde::Error::custom(format!("{what}: {error}")),
+            None => error,
         })
     }
 
@@ -89,27 +87,54 @@ impl StrNode {
 /// tree. The error itself cannot carry them: `erased_serde` turns it into text
 /// at every level.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ErrorPath(Rc<RefCell<Vec<String>>>);
+pub(crate) struct ErrorPath(Rc<RefCell<Failed>>);
+
+#[derive(Debug, Default)]
+struct Failed {
+    /// Innermost first
+    keys: Vec<String>,
+    /// The value is a map of entries, none of which failed on its own
+    is_section: bool,
+}
 
 impl ErrorPath {
     /// Run `deserialize` for the value of `key`. An error passes through here
     /// once per level, innermost first. On success, errors that the target type
     /// recovered from are forgotten.
-    fn track<T, E>(&self, key: String, deserialize: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.0.borrow_mut().clear();
+    fn track<T, E>(
+        &self,
+        key: String,
+        is_section: bool,
+        deserialize: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.0.borrow_mut().keys.clear();
         let result = deserialize();
-        let mut keys = self.0.borrow_mut();
-        match result {
-            Ok(_) => keys.clear(),
-            Err(_) => keys.push(key),
+        let mut failed = self.0.borrow_mut();
+        if result.is_ok() {
+            failed.keys.clear();
+        } else {
+            if failed.keys.is_empty() {
+                failed.is_section = is_section;
+            }
+            failed.keys.push(key);
         }
         result
     }
 
-    /// The dotted path, empty if the error is not about a value.
-    fn dotted(&self) -> String {
-        let keys = self.0.borrow();
-        keys.iter().rev().cloned().collect::<Vec<_>>().join(".")
+    /// What the error is about, `None` if it is not about a value.
+    fn describe(&self, key_names: impl Fn(&str) -> Vec<String>) -> Option<String> {
+        let failed = self.0.borrow();
+        if failed.keys.is_empty() {
+            return None;
+        }
+        let path = failed.keys.iter().rev().cloned().collect::<Vec<_>>();
+        let path = path.join(".");
+        let names = key_names(&path).join(", ");
+        Some(if failed.is_section {
+            format!("{path} (set by {names})")
+        } else {
+            names
+        })
     }
 }
 
@@ -142,7 +167,8 @@ impl<'de> de::MapAccess<'de> for Entries {
             .next
             .take()
             .ok_or_else(|| DeError::custom("a value was read before its key"))?;
-        self.path.track(key, || seed.deserialize(value))
+        let is_section = matches!(value, StrNode::Map(..));
+        self.path.track(key, is_section, || seed.deserialize(value))
     }
 }
 
@@ -212,19 +238,30 @@ impl<'de> IntoDeserializer<'de, DeError> for StrNode {
 }
 
 /// A [`StrNode::Json`] leaf parsed as JSON and handed to the same method of
-/// the parsed value; every other node goes to `deserialize_any`, which gives
-/// serde's usual "invalid type" error for a string.
+/// the parsed value; every other node goes to `deserialize_any`. The error of a
+/// text the target does not accept leaves out the text, which may hold secrets.
 macro_rules! deserialize_structured {
     ($($method:ident($($arg:ident: $ty:ty),*)),* $(,)?) => {
         $(
             #[cfg_attr(not(feature = "json"), allow(unused_variables))]
             fn $method<V: Visitor<'de>>(self, $($arg: $ty,)* visitor: V) -> Result<V::Value, DeError> {
+                let expected = (&visitor as &dyn Expected).to_string();
+                let not_text = || DeError::invalid_type(Unexpected::Other("text"), &expected.as_str());
                 #[cfg(feature = "json")]
                 if let StrNode::Json(s) = self {
-                    return de::Deserializer::$method(parse_json(&s)?, $($arg,)* visitor)
-                        .map_err(DeError::custom);
+                    let value = parse_json(&s)?;
+                    let is_scalar = !value.is_array() && !value.is_object();
+                    let result = de::Deserializer::$method(value, $($arg,)* visitor);
+                    return if is_scalar {
+                        result.map_err(|_| not_text())
+                    } else {
+                        result.map_err(DeError::custom)
+                    };
                 }
-                self.deserialize_any(visitor)
+                match self {
+                    StrNode::Str(_) => self.deserialize_any(visitor).map_err(|_| not_text()),
+                    _ => self.deserialize_any(visitor),
+                }
             }
         )*
     };
