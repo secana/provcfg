@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/secana/provcfg/compare/provcfg-v0.2.0...provcfg-v0.2.1) - 2026-12-28
+
+### Added
+
+- add Secret, a string masked in logs and output
+- *(sources)* name the key or variable of an invalid value
+- reject unknown settings with Config::deny_unknown_keys
+
+### Fixed
+
+- *(sources)* keep the errors of text values and document what they show
+- *(sources)* keep text out of type errors and name a failed section
+- *(env)* do not panic on variables that are not UTF-8
+
+### Other
+
+- describe strict keys and Secret in the README
+- *(deps)* bump tokio from 1.54.1 to 1.54.2 ([#60](https://github.com/secana/provcfg/pull/60))
+- *(deps)* bump erased-serde from 0.4.11 to 0.4.12 ([#61](https://github.com/secana/provcfg/pull/61))
+- *(deps)* bump trybuild from 1.0.127 to 1.0.128
+- *(deps)* bump erased-serde from 0.4.11 to 0.4.12
+- *(deps)* bump tokio from 1.54.1 to 1.54.2
+- *(deps)* bump serde from 1.0.229 to 1.0.230 ([#59](https://github.com/secana/provcfg/pull/59))
+- *(deps)* bump trybuild from 1.0.126 to 1.0.127 ([#57](https://github.com/secana/provcfg/pull/57))
+- *(deps)* bump serde from 1.0.229 to 1.0.230
+- *(deps)* bump serde_json from 1.0.154 to 1.0.157
+- *(deps)* bump trybuild from 1.0.126 to 1.0.127
+- *(deps)* bump trybuild from 1.0.125 to 1.0.126
+- *(deps)* bump clap from 4.6.9 to 4.6.10 ([#54](https://github.com/secana/provcfg/pull/54))
+- *(deps)* bump toml from 1.2.1+spec-1.1.0 to 1.2.3+spec-1.1.0
+- *(deps)* bump clap from 4.6.9 to 4.6.10
+- *(deps)* bump clap from 4.6.7 to 4.6.9 ([#53](https://github.com/secana/provcfg/pull/53))
+- *(deps)* bump clap from 4.6.7 to 4.6.9
+- *(deps)* bump trybuild from 1.0.122 to 1.0.125
+- *(deps)* bump cachix/install-nix-action from 31 to 32
+- *(deps)* bump syn from 3.0.9 to 3.0.10 ([#48](https://github.com/secana/provcfg/pull/48))
+- *(deps)* bump toml from 1.2.0+spec-1.1.0 to 1.2.1+spec-1.1.0 ([#50](https://github.com/secana/provcfg/pull/50))
+- *(deps)* bump toml from 1.2.0+spec-1.1.0 to 1.2.1+spec-1.1.0
+- *(deps)* bump arc-swap from 1.9.3 to 1.9.5
+- *(deps)* bump syn from 3.0.9 to 3.0.10
+- *(deps)* bump toml from 1.1.8+spec-1.1.0 to 1.2.0+spec-1.1.0
+- *(deps)* bump erased-serde from 0.4.10 to 0.4.11
+
 ## [0.2.0](https://github.com/secana/provcfg/compare/provcfg-v0.1.2...provcfg-v0.2.0) - 2026-11-01
 
 ### Added
