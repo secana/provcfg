@@ -1,4 +1,5 @@
 use super::fixtures::*;
+use crate as provcfg;
 use crate::*;
 
 #[cfg(feature = "json")]
@@ -577,5 +578,57 @@ fn env_variables_that_are_not_utf8_fail_the_build_only_with_the_prefix() {
             }
             (_, error) => panic!("{case}: unexpected result {error:?}"),
         }
+    }
+}
+
+#[cfg(all(feature = "env", feature = "json"))]
+#[test]
+fn an_invalid_environment_value_is_reported_with_its_variable() {
+    use crate::sources::EnvSource;
+
+    #[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+    struct Host {
+        port: u16,
+    }
+    #[derive(serde::Deserialize, Clone, Default, Configurable)]
+    struct Settings {
+        #[configurable(nested)]
+        database: DatabaseConfig,
+        hosts: Vec<Host>,
+    }
+
+    let rows = [
+        (
+            "PROVCFG_INVALID_DATABASE__PORT",
+            "abc",
+            "PROVCFG_INVALID_DATABASE__PORT: ",
+        ),
+        (
+            "PROVCFG_INVALID_DATABASE",
+            "abc",
+            "PROVCFG_INVALID_DATABASE: ",
+        ),
+        (
+            "PROVCFG_INVALID_HOSTS",
+            r#"[{"port": "abc"}]"#,
+            "PROVCFG_INVALID_HOSTS: ",
+        ),
+        ("PROVCFG_INVALID_HOSTS", "[", "PROVCFG_INVALID_HOSTS: "),
+    ];
+    for (name, value, named) in rows {
+        // SAFETY: no other test reads or writes these variables.
+        unsafe { std::env::set_var(name, value) };
+        let source = EnvSource::new("env", "PROVCFG_INVALID").with_json_values();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(name) };
+
+        let error = Config::new()
+            .add_source(source)
+            .build::<SettingsProv>()
+            .err()
+            .expect("an invalid value")
+            .to_string();
+
+        assert!(error.contains(named), "{name}={value}: {error}");
     }
 }

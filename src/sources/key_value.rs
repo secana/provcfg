@@ -125,6 +125,7 @@ impl Source for KeyValueSource {
             .iter()
             .map(|(key, value)| (key.split('.').map(str::to_string).collect(), value.clone()))
             .collect();
-        StrNode::from_entries(entries, &self.list_keys, self.json_values).feed(seed)
+        StrNode::from_entries(entries, &self.list_keys, self.json_values)
+            .feed(seed, |path| self.key_names(path))
     }
 }

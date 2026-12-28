@@ -357,7 +357,9 @@ pub trait Source {
     /// What the user wrote for `path`, a dotted path of this source's data,
     /// surfaced in [`Error::UnknownKeys`]. Several names if `path` is a section
     /// that the source holds as separate entries. Defaults to `path` itself;
-    /// `EnvSource` returns the names of the variables.
+    /// `EnvSource` returns the names of the variables. `EnvSource` and
+    /// `KeyValueSource` also use it in the errors of invalid values; a custom
+    /// source has to name the key in its own errors.
     fn key_names(&self, path: &str) -> Vec<String> {
         vec![path.to_string()]
     }

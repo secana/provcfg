@@ -18,8 +18,8 @@ use crate::{Category, Source};
 /// - `String` (and `&str`, `char`, unit enum variants) get the value
 ///   verbatim. `123456`, `true`, `null` and `"quoted"` all arrive unchanged.
 /// - Numeric and `bool` fields parse the value (`8000`, `-1`, `0.5`, `true`).
-///   A value that does not parse is a deserialize error naming the value and
-///   the expected type.
+///   A value that does not parse is a deserialize error naming the variable,
+///   the value and the expected type.
 /// - `Option<T>` fields are `Some` as soon as the variable is set, with the
 ///   value converted as `T`: `Option<String>` gets the raw string (`null`
 ///   included), `Option<u16>` parses it. An env var cannot set an option to
@@ -191,7 +191,8 @@ impl Source for EnvSource {
             .iter()
             .map(|(rest, value)| (segments(rest), value.clone()))
             .collect();
-        StrNode::from_entries(entries, &self.list_keys, self.json_values).feed(seed)
+        StrNode::from_entries(entries, &self.list_keys, self.json_values)
+            .feed(seed, |path| self.key_names(path))
     }
 }
 
