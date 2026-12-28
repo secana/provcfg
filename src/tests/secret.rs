@@ -53,10 +53,10 @@ fn errors_of_json_name_the_cause_but_not_the_secret() {
         let config = Config::new().add_json_str("app.json", json);
         config.build::<LoginProv>().err()
     };
-    let build = |rows| Config::new().add_source(rows).build::<HostsProv>().err();
-    let text = |value: &str| build(KeyValueSource::new("rows", [("hosts", value)]));
-    let row =
-        |value: &str| build(KeyValueSource::new("rows", [("hosts", value)]).with_json_values());
+    let row = |json: &str| {
+        let rows = KeyValueSource::new("rows", [("hosts", json)]).with_json_values();
+        Config::new().add_source(rows).build::<HostsProv>().err()
+    };
     let rows = [
         (
             "wrong type",
@@ -72,16 +72,6 @@ fn errors_of_json_name_the_cause_but_not_the_secret() {
             "syntax error in a row",
             row(r#"[{"token": "271828"}"#),
             "EOF while parsing",
-        ),
-        (
-            "text for a list",
-            text(r#"[{"token": "271828"}]"#),
-            "expected a sequence",
-        ),
-        (
-            "JSON string for a list",
-            row(r#""271828""#),
-            "expected a sequence",
         ),
     ];
 

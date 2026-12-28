@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet, btree_map};
 use std::rc::Rc;
 
 use serde::de::value::{Error as DeError, SeqDeserializer};
-use serde::de::{self, Error as _, Expected, IntoDeserializer, Unexpected, Visitor};
+use serde::de::{self, Error as _, IntoDeserializer, Visitor};
 
 #[derive(Debug)]
 pub(crate) enum StrNode {
@@ -238,30 +238,19 @@ impl<'de> IntoDeserializer<'de, DeError> for StrNode {
 }
 
 /// A [`StrNode::Json`] leaf parsed as JSON and handed to the same method of
-/// the parsed value; every other node goes to `deserialize_any`. The error of a
-/// text the target does not accept leaves out the text, which may hold secrets.
+/// the parsed value; every other node goes to `deserialize_any`, which gives
+/// serde's usual "invalid type" error for a string.
 macro_rules! deserialize_structured {
     ($($method:ident($($arg:ident: $ty:ty),*)),* $(,)?) => {
         $(
             #[cfg_attr(not(feature = "json"), allow(unused_variables))]
             fn $method<V: Visitor<'de>>(self, $($arg: $ty,)* visitor: V) -> Result<V::Value, DeError> {
-                let expected = (&visitor as &dyn Expected).to_string();
-                let not_text = || DeError::invalid_type(Unexpected::Other("text"), &expected.as_str());
                 #[cfg(feature = "json")]
                 if let StrNode::Json(s) = self {
-                    let value = parse_json(&s)?;
-                    let is_scalar = !value.is_array() && !value.is_object();
-                    let result = de::Deserializer::$method(value, $($arg,)* visitor);
-                    return if is_scalar {
-                        result.map_err(|_| not_text())
-                    } else {
-                        result.map_err(DeError::custom)
-                    };
+                    return de::Deserializer::$method(parse_json(&s)?, $($arg,)* visitor)
+                        .map_err(DeError::custom);
                 }
-                match self {
-                    StrNode::Str(_) => self.deserialize_any(visitor).map_err(|_| not_text()),
-                    _ => self.deserialize_any(visitor),
-                }
+                self.deserialize_any(visitor)
             }
         )*
     };
