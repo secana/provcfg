@@ -27,6 +27,10 @@ use crate::{Category, Source};
 /// - Self-describing deserialization (`deserialize_any`, used by
 ///   `#[serde(untagged)]` and `#[serde(flatten)]`) sees a string.
 ///
+/// A variable with the prefix whose name or value is not valid UTF-8 fails
+/// [`Config::build`](crate::Config::build) with an error that names it. Other
+/// variables are ignored.
+///
 /// Use [`Self::with_list_keys`] to tell the source which dotted paths should
 /// be split on `,`. This is required for CSV-encoded list fields like
 /// `Vec<String>`; each element is then converted like a single value, so
@@ -64,6 +68,8 @@ pub struct EnvSource {
     /// so variables that lowercase to the same path resolve deterministically:
     /// the later name wins.
     vars: Vec<(String, String)>,
+    /// Names of variables with the prefix whose name or value is not UTF-8.
+    not_utf8: Vec<String>,
     list_keys: HashSet<String>,
     json_values: bool,
 }
@@ -74,16 +80,25 @@ impl EnvSource {
     /// only now.
     pub fn new(name: impl Into<String>, prefix: impl AsRef<str>) -> Self {
         let prefix_with_sep = format!("{}_", prefix.as_ref());
-        let mut vars: Vec<(String, String)> = std::env::vars()
-            .filter_map(|(key, value)| {
-                let rest = key.strip_prefix(&prefix_with_sep)?;
-                Some((rest.to_string(), value))
-            })
-            .collect();
+        let mut vars = Vec::new();
+        let mut not_utf8 = Vec::new();
+        // Not `std::env::vars`, which panics on any variable that is not UTF-8
+        for (key, value) in std::env::vars_os() {
+            let shown = key.to_string_lossy();
+            let Some(rest) = shown.strip_prefix(&prefix_with_sep) else {
+                continue;
+            };
+            match (key.to_str(), value.into_string()) {
+                (Some(_), Ok(value)) => vars.push((rest.to_string(), value)),
+                _ => not_utf8.push(shown.into_owned()),
+            }
+        }
         vars.sort_by(|a, b| a.0.cmp(&b.0));
+        not_utf8.sort();
         Self {
             name: name.into(),
             vars,
+            not_utf8,
             list_keys: HashSet::new(),
             json_values: false,
         }
@@ -135,6 +150,12 @@ impl Source for EnvSource {
             &mut dyn erased_serde::Deserializer<'de>,
         ) -> Result<(), erased_serde::Error>,
     ) -> Result<(), erased_serde::Error> {
+        if !self.not_utf8.is_empty() {
+            return Err(<erased_serde::Error as serde::de::Error>::custom(format!(
+                "environment variables that are not valid UTF-8: {}",
+                self.not_utf8.join(", ")
+            )));
+        }
         let entries = self
             .vars
             .iter()

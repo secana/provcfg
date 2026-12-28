@@ -506,3 +506,68 @@ fn env_source_with_json_values_sets_lists_of_structs() {
         std::env::remove_var(format!("{prefix}_PORT"));
     }
 }
+
+#[cfg(all(feature = "env", unix))]
+#[test]
+fn env_variables_that_are_not_utf8_fail_the_build_only_with_the_prefix() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let prefix = "PROVCFG_NOT_UTF8";
+    struct Row {
+        case: &'static str,
+        name: &'static [u8],
+        value: &'static [u8],
+        /// How the error names the variable, `None` if the build succeeds
+        named: Option<&'static str>,
+    }
+    let rows = [
+        Row {
+            case: "unrelated variable",
+            name: b"UNRELATED_PROVCFG_NOT_UTF8",
+            value: b"hidden\xff",
+            named: None,
+        },
+        Row {
+            case: "value",
+            name: b"PROVCFG_NOT_UTF8_HOST",
+            value: b"hidden\xff",
+            named: Some("PROVCFG_NOT_UTF8_HOST"),
+        },
+        Row {
+            case: "name",
+            name: b"PROVCFG_NOT_UTF8_HO\xffST",
+            value: b"hidden",
+            named: Some("PROVCFG_NOT_UTF8_HO\u{fffd}ST"),
+        },
+    ];
+
+    for Row {
+        case,
+        name,
+        value,
+        named,
+    } in rows
+    {
+        let name = OsStr::from_bytes(name);
+        // SAFETY: no other test reads or writes these variables.
+        unsafe { std::env::set_var(name, OsStr::from_bytes(value)) };
+        let config = Config::new().add_env(prefix);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(name) };
+
+        let error = config
+            .build::<DatabaseConfigProv>()
+            .err()
+            .map(|e| e.to_string());
+
+        match (named, error) {
+            (None, None) => {}
+            (Some(named), Some(error)) => {
+                assert!(error.contains(named), "{case}: {error}");
+                assert!(!error.contains("hidden"), "{case}: {error}");
+            }
+            (_, error) => panic!("{case}: unexpected result {error:?}"),
+        }
+    }
+}
