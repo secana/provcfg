@@ -26,7 +26,8 @@ authors.workspace = true
 all-features = true
 
 [dependencies]
-provcfg-macros = { path = "provcfg-macros", version = "0.2.1" }
+# Exact: the generated code calls items of the same version of this crate
+provcfg-macros = { path = "provcfg-macros", version = "=0.2.1" }
 provcfg-clap = { path = "provcfg-clap", version = "0.2.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 erased-serde = "0.4"

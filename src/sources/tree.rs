@@ -12,6 +12,9 @@ use std::rc::Rc;
 use serde::de::value::{Error as DeError, SeqDeserializer};
 use serde::de::{self, Error as _, IntoDeserializer, Visitor};
 
+#[cfg(feature = "json")]
+use crate::section;
+
 #[derive(Debug)]
 pub(crate) enum StrNode {
     Str(String),
@@ -332,11 +335,18 @@ impl<'de> de::Deserializer<'de> for StrNode {
         visitor.visit_some(self)
     }
 
+    #[cfg_attr(not(feature = "json"), allow(unused_variables))]
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _name: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value, DeError> {
+        #[cfg(feature = "json")]
+        if let (StrNode::Json(s), section::NAME) = (&self, name) {
+            return visitor
+                .visit_newtype_struct(parse_json(s)?)
+                .map_err(DeError::custom);
+        }
         visitor.visit_newtype_struct(self)
     }
 

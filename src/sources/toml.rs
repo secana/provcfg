@@ -1,4 +1,7 @@
-use crate::{Category, Source};
+use serde::de::Error as _;
+use toml::de::DeTable;
+
+use crate::{Category, Source, section};
 
 /// An in-memory TOML [`Source`]. Reports [`Category::File`].
 ///
@@ -51,9 +54,22 @@ impl Source for TomlStr {
             &mut dyn erased_serde::Deserializer<'de>,
         ) -> Result<(), erased_serde::Error>,
     ) -> Result<(), erased_serde::Error> {
-        let toml_de = toml::Deserializer::parse(&self.bytes)
-            .map_err(<erased_serde::Error as serde::de::Error>::custom)?;
-        let mut erased = <dyn erased_serde::Deserializer>::erase(toml_de);
-        seed(&mut erased)
+        let with_lines =
+            toml::Deserializer::parse(&self.bytes).map_err(erased_serde::Error::custom)?;
+        let result = seed(&mut <dyn erased_serde::Deserializer>::erase(with_lines));
+        match result {
+            // The error quotes the line, which holds the value that the error of
+            // a section leaves out. Without the text, it names only the key.
+            Err(error)
+                if error
+                    .to_string()
+                    .contains(&format!("expected {}", section::EXPECTED)) =>
+            {
+                let document = DeTable::parse(&self.bytes).map_err(erased_serde::Error::custom)?;
+                let without_lines = toml::Deserializer::from(document);
+                seed(&mut <dyn erased_serde::Deserializer>::erase(without_lines))
+            }
+            result => result,
+        }
     }
 }
