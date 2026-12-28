@@ -5,9 +5,11 @@
 //! Sources that opt into JSON values (`json` feature) also turn a leaf into a
 //! list, map, struct or enum with data by parsing it as JSON.
 
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet, btree_map};
+use std::rc::Rc;
 
-use serde::de::value::{Error as DeError, MapDeserializer, SeqDeserializer};
+use serde::de::value::{Error as DeError, SeqDeserializer};
 use serde::de::{self, Error as _, IntoDeserializer, Visitor};
 
 #[derive(Debug)]
@@ -18,7 +20,7 @@ pub(crate) enum StrNode {
     #[cfg_attr(not(feature = "json"), allow(dead_code))]
     Json(String),
     List(Vec<String>),
-    Map(BTreeMap<String, StrNode>),
+    Map(BTreeMap<String, StrNode>, ErrorPath),
 }
 
 impl StrNode {
@@ -36,25 +38,34 @@ impl StrNode {
         json_values: bool,
     ) -> Self {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let path = ErrorPath::default();
         let mut root = BTreeMap::new();
         for (segments, value) in entries {
             let is_list = list_keys.contains(&segments.join("."));
             let node = Self::leaf(value, is_list, json_values);
-            insert_nested(&mut root, &segments, node);
+            insert_nested(&mut root, &segments, node, &path);
         }
-        StrNode::Map(root)
+        StrNode::Map(root, path)
     }
 
     /// Hand the tree to a [`Source::deserialize`](crate::Source::deserialize)
-    /// seed.
+    /// seed. An error starts with the `key_names` of the value it is about.
     pub(crate) fn feed(
         self,
         seed: &mut dyn for<'de> FnMut(
             &mut dyn erased_serde::Deserializer<'de>,
         ) -> Result<(), erased_serde::Error>,
+        key_names: impl Fn(&str) -> Vec<String>,
     ) -> Result<(), erased_serde::Error> {
-        let mut erased = <dyn erased_serde::Deserializer>::erase(self);
-        seed(&mut erased)
+        let error_path = match &self {
+            StrNode::Map(_, path) => path.clone(),
+            _ => ErrorPath::default(),
+        };
+        let result = seed(&mut <dyn erased_serde::Deserializer>::erase(self));
+        result.map_err(|error| match error_path.describe(key_names) {
+            Some(what) => erased_serde::Error::custom(format!("{what}: {error}")),
+            None => error,
+        })
     }
 
     fn leaf(value: String, is_list: bool, json_values: bool) -> Self {
@@ -72,9 +83,134 @@ impl StrNode {
     }
 }
 
+/// The keys from the root to the value that failed, shared by the maps of a
+/// tree. The error itself cannot carry them: `erased_serde` turns it into text
+/// at every level.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ErrorPath(Rc<RefCell<Failed>>);
+
+#[derive(Debug, Default)]
+struct Failed {
+    /// Innermost first
+    keys: Vec<String>,
+    /// The value is a map of entries, none of which failed on its own
+    is_section: bool,
+}
+
+impl ErrorPath {
+    /// Run `deserialize` for the value of `key`. An error passes through here
+    /// once per level, innermost first. On success, errors that the target type
+    /// recovered from are forgotten.
+    fn track<T, E>(
+        &self,
+        key: String,
+        is_section: bool,
+        deserialize: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.0.borrow_mut().keys.clear();
+        let result = deserialize();
+        let mut failed = self.0.borrow_mut();
+        if result.is_ok() {
+            failed.keys.clear();
+        } else {
+            if failed.keys.is_empty() {
+                failed.is_section = is_section;
+            }
+            failed.keys.push(key);
+        }
+        result
+    }
+
+    /// What the error is about, `None` if it is not about a value.
+    fn describe(&self, key_names: impl Fn(&str) -> Vec<String>) -> Option<String> {
+        let failed = self.0.borrow();
+        if failed.keys.is_empty() {
+            return None;
+        }
+        let path = failed.keys.iter().rev().cloned().collect::<Vec<_>>();
+        let path = path.join(".");
+        let names = key_names(&path).join(", ");
+        Some(if failed.is_section {
+            format!("{path} (set by {names})")
+        } else {
+            names
+        })
+    }
+}
+
+/// The entries of a map, which note in `path` where an error comes from.
+struct Entries {
+    iter: btree_map::IntoIter<String, StrNode>,
+    next: Option<(String, StrNode)>,
+    path: ErrorPath,
+}
+
+impl<'de> de::MapAccess<'de> for Entries {
+    type Error = DeError;
+
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, DeError> {
+        self.next = self.iter.next();
+        match &self.next {
+            Some((key, _)) => seed.deserialize(key.clone().into_deserializer()).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn next_value_seed<V: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, DeError> {
+        let (key, value) = self
+            .next
+            .take()
+            .ok_or_else(|| DeError::custom("a value was read before its key"))?;
+        let is_section = matches!(value, StrNode::Map(..));
+        self.path.track(key, is_section, || seed.deserialize(value))
+    }
+}
+
+/// [`Source::key_names`](crate::Source::key_names) for `(dotted key, name)`
+/// entries: the names of the entries at or below `path`. If there are none,
+/// `path` lies inside the JSON value of an entry above it.
+pub(crate) fn entry_names(
+    entries: impl Iterator<Item = (String, String)>,
+    path: &str,
+) -> Vec<String> {
+    let entries: Vec<_> = entries.collect();
+    let names: Vec<String> = entries
+        .iter()
+        .filter(|(key, _)| key == path || below(key, path).is_some())
+        .map(|(_, name)| name.clone())
+        .collect();
+    if !names.is_empty() {
+        return names;
+    }
+    let holder = entries
+        .iter()
+        .filter_map(|(key, name)| Some((key, name, below(path, key)?)))
+        .max_by_key(|(key, ..)| key.len());
+    match holder {
+        Some((_, name, inner)) => vec![format!("{name} ({inner})")],
+        None => vec![path.to_string()],
+    }
+}
+
+/// The part of `key` below `section`, `None` if it is not inside.
+fn below<'a>(key: &'a str, section: &str) -> Option<&'a str> {
+    key.strip_prefix(section)?.strip_prefix('.')
+}
+
 /// When a path element collides with an existing non-map value, the later
 /// write wins.
-fn insert_nested(root: &mut BTreeMap<String, StrNode>, path: &[String], value: StrNode) {
+fn insert_nested(
+    root: &mut BTreeMap<String, StrNode>,
+    path: &[String],
+    value: StrNode,
+    error_path: &ErrorPath,
+) {
     let Some((head, tail)) = path.split_first() else {
         return;
     };
@@ -84,12 +220,12 @@ fn insert_nested(root: &mut BTreeMap<String, StrNode>, path: &[String], value: S
     }
     let entry = root
         .entry(head.clone())
-        .or_insert_with(|| StrNode::Map(BTreeMap::new()));
-    if !matches!(entry, StrNode::Map(_)) {
-        *entry = StrNode::Map(BTreeMap::new());
+        .or_insert_with(|| StrNode::Map(BTreeMap::new(), error_path.clone()));
+    if !matches!(entry, StrNode::Map(..)) {
+        *entry = StrNode::Map(BTreeMap::new(), error_path.clone());
     }
-    if let StrNode::Map(child) = entry {
-        insert_nested(child, tail, value);
+    if let StrNode::Map(child, _) = entry {
+        insert_nested(child, tail, value, error_path);
     }
 }
 
@@ -120,10 +256,10 @@ macro_rules! deserialize_structured {
     };
 }
 
+/// The error leaves out the text, which may hold secrets.
 #[cfg(feature = "json")]
 fn parse_json(text: &str) -> Result<serde_json::Value, DeError> {
-    serde_json::from_str(text)
-        .map_err(|e| DeError::custom(format!("invalid JSON value {text:?}: {e}")))
+    serde_json::from_str(text).map_err(|e| DeError::custom(format!("invalid JSON value: {e}")))
 }
 
 /// Parse a string leaf with `FromStr` and hand the result to the visitor.
@@ -160,10 +296,16 @@ impl<'de> de::Deserializer<'de> for StrNode {
                 seq.end()?;
                 Ok(value)
             }
-            StrNode::Map(map) => {
-                let mut map = MapDeserializer::new(map.into_iter());
-                let value = visitor.visit_map(&mut map)?;
-                map.end()?;
+            StrNode::Map(map, path) => {
+                let mut entries = Entries {
+                    iter: map.into_iter(),
+                    next: None,
+                    path,
+                };
+                let value = visitor.visit_map(&mut entries)?;
+                if entries.iter.len() > 0 {
+                    return Err(DeError::custom("not all keys were read"));
+                }
                 Ok(value)
             }
         }

@@ -231,3 +231,75 @@ mod json_values {
         assert_eq!(config.tags.value(), &["a", "b"]);
     }
 }
+
+#[test]
+fn an_invalid_value_is_reported_with_its_key() {
+    let rows = [
+        ("name", "a"),
+        ("database.host", "b"),
+        ("database.port", "abc"),
+    ];
+
+    let error = Config::new()
+        .add_source(KeyValueSource::new("rows", rows))
+        .build::<AppConfigProv>()
+        .err()
+        .expect("an invalid port");
+
+    assert_eq!(
+        error.to_string(),
+        r#"failed to deserialize source "rows": database.port: invalid value "abc", expected u16: invalid digit found in string"#
+    );
+}
+
+#[test]
+fn an_error_that_a_field_recovered_from_is_not_blamed() {
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+        Ok(serde::Deserialize::deserialize(d).unwrap_or_default())
+    }
+    #[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+    #[serde(transparent)]
+    struct Lenient(#[serde(deserialize_with = "lenient")] u16);
+    #[derive(serde::Deserialize, Clone, Default, Configurable)]
+    struct Settings {
+        a_retry: Lenient,
+        port: u16,
+    }
+
+    let error = Config::new()
+        .add_source(KeyValueSource::new(
+            "rows",
+            [("a_retry", "bad"), ("port", "abc")],
+        ))
+        .build::<SettingsProv>()
+        .err()
+        .expect("an invalid port")
+        .to_string();
+
+    assert!(error.contains(r#""rows": port: invalid"#), "{error}");
+}
+
+#[test]
+fn an_error_of_a_whole_section_does_not_blame_its_entries() {
+    #[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+    struct Range {
+        from: u16,
+        to: u16,
+    }
+    #[derive(serde::Deserialize, Clone, Default, Configurable)]
+    struct Settings {
+        range: Range,
+    }
+
+    let error = Config::new()
+        .add_source(KeyValueSource::new("rows", [("range.from", "1")]))
+        .build::<SettingsProv>()
+        .err()
+        .expect("a range without an end")
+        .to_string();
+
+    assert!(
+        error.contains("range (set by range.from): missing field `to`"),
+        "{error}"
+    );
+}

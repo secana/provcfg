@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::tree::StrNode;
+use super::tree::{StrNode, entry_names};
 use crate::{Category, Source};
 
 /// A [`Source`] built from flat `dotted.key -> string` entries, such as the
@@ -106,6 +106,14 @@ impl Source for KeyValueSource {
         Category::Database
     }
 
+    fn key_names(&self, path: &str) -> Vec<String> {
+        let entries = self
+            .entries
+            .iter()
+            .map(|(key, _)| (key.clone(), key.clone()));
+        entry_names(entries, path)
+    }
+
     fn deserialize(
         &self,
         seed: &mut dyn for<'de> FnMut(
@@ -117,6 +125,7 @@ impl Source for KeyValueSource {
             .iter()
             .map(|(key, value)| (key.split('.').map(str::to_string).collect(), value.clone()))
             .collect();
-        StrNode::from_entries(entries, &self.list_keys, self.json_values).feed(seed)
+        StrNode::from_entries(entries, &self.list_keys, self.json_values)
+            .feed(seed, |path| self.key_names(path))
     }
 }

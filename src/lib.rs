@@ -47,7 +47,9 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "live")]
 mod live;
+mod secret;
 pub mod sources;
+mod unknown;
 
 /// Re-export so generated code can reference `provcfg::erased_serde::*`
 /// without users needing a direct dependency.
@@ -107,6 +109,7 @@ pub use provcfg_clap::ClapArgs;
 /// assert_eq!(plain.host, "");
 /// ```
 pub use provcfg_macros::Configurable;
+pub use secret::Secret;
 
 /// Shared, thread-safe handle to a [`Source`], stored throughout the
 /// value-history graph.
@@ -353,6 +356,16 @@ pub trait Source {
         ) -> Result<(), erased_serde::Error>,
     ) -> Result<(), erased_serde::Error>;
 
+    /// What the user wrote for `path`, a dotted path of this source's data,
+    /// surfaced in [`Error::UnknownKeys`]. Several names if `path` is a section
+    /// that the source holds as separate entries. Defaults to `path` itself;
+    /// `EnvSource` returns the names of the variables. `EnvSource` and
+    /// `KeyValueSource` also use it in the errors of invalid values; a custom
+    /// source has to name the key in its own errors.
+    fn key_names(&self, path: &str) -> Vec<String> {
+        vec![path.to_string()]
+    }
+
     /// The [`Category`] bucket this source belongs to. Defaults to
     /// `Category::Custom("user")`.
     fn category(&self) -> Category {
@@ -435,6 +448,7 @@ impl serde::Serialize for Category {
 /// ```
 pub struct Config {
     sources: Vec<SourceArc>,
+    deny_unknown_keys: bool,
 }
 
 impl Config {
@@ -443,7 +457,43 @@ impl Config {
     pub fn new() -> Self {
         Self {
             sources: Vec::new(),
+            deny_unknown_keys: false,
         }
+    }
+
+    /// Fail the build with [`Error::UnknownKeys`] when a source has a key that
+    /// is not a setting. Without this such keys are ignored, so a typo silently
+    /// keeps the default.
+    ///
+    /// It applies to every source, no matter whether it was added before or
+    /// after, and to every reload of a `LiveConfig`. Fields of structs inside a
+    /// leaf, such as a `Vec<Host>`, are checked as well; a map takes any key.
+    /// Use `EnvSource::without_vars` for variables that share the prefix but
+    /// are not settings.
+    ///
+    /// Not found are unknown keys inside a leaf type with `#[serde(flatten)]`
+    /// and inside untagged, internally tagged or adjacently tagged enums,
+    /// because serde may buffer their data. Put `#[serde(deny_unknown_fields)]`
+    /// on such a type where serde supports it (not together with `flatten`).
+    /// The path of a key inside an enum leaves out the name of the variant.
+    ///
+    /// ```
+    /// use provcfg::sources::KeyValueSource;
+    /// use provcfg::{Config, Configurable, Error};
+    ///
+    /// # #[derive(Configurable, serde::Deserialize, Clone, Default)]
+    /// # struct Settings { port: u16 }
+    /// let result = Config::new()
+    ///     .deny_unknown_keys()
+    ///     .add_source(KeyValueSource::new("rows", [("prot", "80")]))
+    ///     .build::<SettingsProv>();
+    ///
+    /// assert!(matches!(result, Err(Error::UnknownKeys { keys, .. }) if keys == ["prot"]));
+    /// ```
+    #[must_use]
+    pub fn deny_unknown_keys(mut self) -> Self {
+        self.deny_unknown_keys = true;
+        self
     }
 
     /// Append any custom [`Source`]. The typed `add_*` helpers wrap the
@@ -610,19 +660,32 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Deserialize`] if a source's data does not fit `T`.
+    /// Returns [`Error::Deserialize`] if a source's data does not fit `T`, or
+    /// [`Error::UnknownKeys`] if a source has unknown keys and
+    /// [`deny_unknown_keys`](Self::deny_unknown_keys) is set.
     pub fn build<T: Provenance>(&self) -> Result<T, Error> {
         let mut partials = Vec::with_capacity(self.sources.len());
         for s in &self.sources {
             let mut slot: Option<T::Partial> = None;
+            let mut unknown = Vec::new();
             s.deserialize(&mut |de| {
-                slot = Some(erased_serde::deserialize::<T::Partial>(de)?);
+                slot = Some(if self.deny_unknown_keys {
+                    unknown::deserialize(de, &mut unknown)?
+                } else {
+                    erased_serde::deserialize(de)?
+                });
                 Ok(())
             })
             .map_err(|error| Error::Deserialize {
                 source: s.name().to_string(),
                 error,
             })?;
+            if !unknown.is_empty() {
+                return Err(Error::UnknownKeys {
+                    origin: s.name().to_string(),
+                    keys: unknown.iter().flat_map(|path| s.key_names(path)).collect(),
+                });
+            }
             partials.push(Some(
                 slot.expect("Source::deserialize did not invoke its callback"),
             ));
@@ -771,6 +834,11 @@ pub enum Error {
         #[source]
         error: erased_serde::Error,
     },
+    /// A source has keys that are not settings, see
+    /// [`Config::deny_unknown_keys`]. `keys` names all of them as the user
+    /// wrote them, see [`Source::key_names`].
+    #[error("unknown settings in source {origin:?}: {}", keys.join(", "))]
+    UnknownKeys { origin: String, keys: Vec<String> },
     /// A config file could not be read from disk.
     #[error("failed to read config file {path:?}: {error}")]
     Io {

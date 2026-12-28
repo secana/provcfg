@@ -104,7 +104,7 @@ struct Settings {
     #[configurable(nested)]               // recurse, tracking provenance per leaf
     database: DatabaseConfig,
     #[configurable(secret)]               // redact in UIs (ValueHistory::is_secret)
-    api_token: String,
+    api_token: Secret,
     #[configurable(rename = "LOG_LEVEL")] // rename source key (verbatim for file formats; lowercase alias for env)
     log_level: String,
     #[configurable(env_list)]             // accept "a,b,c" for a Vec<String>
@@ -113,6 +113,30 @@ struct Settings {
     runtime_cache: Cache,
 }
 ```
+
+`provcfg::Secret` is a string that prints a mask in `Debug` and `Display` and
+gives its value only through `expose()`. Serializing it writes the real value,
+so still redact fields marked `secret` in a rendered config.
+
+## Rejecting unknown keys
+
+By default a key that is not a setting is ignored, so a typo silently keeps the
+default. `deny_unknown_keys` makes it an error that names all unknown keys of
+the source, environment variables by their full name:
+
+```rust
+let settings = Config::new()
+    .deny_unknown_keys()
+    .add_toml_file("app.toml")?
+    .add_source(EnvSource::new("env", "APP").without_vars(|name| name == "CONFIG_FILE"))
+    .build::<SettingsProv>()?;
+// APP_DATABASE__PROT=5432:
+// unknown settings in source "env": APP_DATABASE__PROT
+```
+
+`without_vars` leaves out variables that share the prefix but are not settings.
+The docs of `Config::deny_unknown_keys` list the types whose unknown keys serde
+does not report.
 
 ## Key/value sources
 
